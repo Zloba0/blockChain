@@ -76,6 +76,17 @@
                     <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#17253A"/>
                 </ListBox.Resources>
             </ListBox>
+            <Expander Header="Добавить узел" Margin="0,6,0,0">
+                <WrapPanel Margin="0,4,0,0">
+                    <Label Content="Имя узла" Target="{Binding ElementName=NewNodeName}"/>
+                    <TextBox x:Name="NewNodeName" Width="115" MaxLength="40"/>
+                    <Label Content="Пользователь" Target="{Binding ElementName=NewUserName}"/>
+                    <TextBox x:Name="NewUserName" Width="115" MaxLength="40"/>
+                    <Label Content="Начальный баланс" Target="{Binding ElementName=NewUserBalance}"/>
+                    <TextBox x:Name="NewUserBalance" Width="80" MaxLength="10" Text="0"/>
+                    <Button Content="Добавить узел" Margin="8,0,0,0" Click="AddNode_Click"/>
+                </WrapPanel>
+            </Expander>
             <WrapPanel Margin="0,8,0,0">
                 <Button x:Name="ToggleNode" Margin="8,0,0,0" Click="ToggleNode_Click"/>
                 <Button x:Name="ToggleMiner" Margin="8,0,0,0" Click="ToggleMiner_Click"/>

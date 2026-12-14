@@ -9,6 +9,8 @@ namespace lab7;
 public partial class MainWindow : Window
 {
     private readonly Network network = new();
+    private readonly ObservableCollection<Node> nodes = new();
+    private readonly ObservableCollection<string> userNames = new();
     private readonly ObservableCollection<string> logs = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
 
@@ -22,10 +24,15 @@ public partial class MainWindow : Window
         network.Enter("Fx3Node", new User("Fx3", 24));
         network.Enter("Fx4Node", new User("Fx4", 42));
         network.Set_miner("Fx2Node");
-        NodePicker.ItemsSource = network.Nodes;
+        foreach (Node node in network.Nodes)
+        {
+            nodes.Add(node);
+            userNames.Add(node.GetUser().GetName());
+        }
+
+        NodePicker.ItemsSource = nodes;
         NodePicker.SelectedIndex = 0;
-        SenderInput.ItemsSource = ReceiverInput.ItemsSource =
-            network.Nodes.Select(node => node.GetUser().GetName()).ToArray();
+        SenderInput.ItemsSource = ReceiverInput.ItemsSource = userNames;
 
         timer.Tick += (_, _) =>
         {
@@ -65,6 +72,33 @@ public partial class MainWindow : Window
     }
 
     private void NodePicker_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshView();
+
+    private void AddNode_Click(object sender, RoutedEventArgs e)
+    {
+        string nodeName = NewNodeName.Text.Trim();
+        string userName = NewUserName.Text.Trim();
+        if (nodeName.Length == 0 || userName.Length == 0 || !uint.TryParse(NewUserBalance.Text, out uint balance))
+        {
+            Log("Укажите имя узла, пользователя и целый неотрицательный баланс.");
+            return;
+        }
+
+        if (nodes.Any(node => string.Equals(node.Name, nodeName, StringComparison.OrdinalIgnoreCase)) ||
+            userNames.Contains(userName, StringComparer.OrdinalIgnoreCase))
+        {
+            Log("Узел или пользователь с таким именем уже существует.");
+            return;
+        }
+
+        network.Enter(nodeName, new User(userName, balance));
+        Node added = network.Nodes[^1];
+        nodes.Add(added);
+        userNames.Add(userName);
+        NodePicker.SelectedItem = added;
+        NewNodeName.Clear();
+        NewUserName.Clear();
+        NewUserBalance.Text = "0";
+    }
 
     private void ToggleNode_Click(object sender, RoutedEventArgs e)
     {
