@@ -1,143 +1,348 @@
-using System.Collections.ObjectModel;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using Blake3;
 
-namespace Blockchain;
 
-internal static class Aux
+//Если вы нормальный программист, не смотрите, беригите глаза, я это спидранил.
+//Остальные проекты тоже, но да ладно.
+ 
+
+namespace BCC
 {
-    public static string Blake(string data) => Hasher.Hash(Encoding.UTF8.GetBytes(data)).ToString();
-}
-
-internal class User
-{
-    public string Name { get; }
-    public uint Count { get; private set; }
-
-    public User(string name, uint count)
+    class Aux
     {
-        Name = name;
-        Count = count;
-    }
+        private static String Blake(String data) { return Blake3.Hasher.Hash(Encoding.UTF8.GetBytes(data)).ToString(); }
 
-    public bool Withdraw(uint amount)
-    {
-        if (amount > Count)
-            return false;
-
-        Count -= amount;
-        return true;
-    }
-
-    public bool Deposit(uint amount)
-    {
-        if (amount > uint.MaxValue - Count)
-            return false;
-
-        Count += amount;
-        return true;
-    }
-}
-
-internal readonly record struct Data(string Sender, string Receiver, uint Amount, string Description);
-
-internal class Block
-{
-    public int Index { get; }
-    public ulong Time { get; }
-    public IReadOnlyList<Data> Transactions { get; }
-    public string Hash { get; private set; } = "";
-    public string PreviousHash { get; }
-    public long Nonce { get; private set; }
-
-    public Block(int index, IEnumerable<Data> transactions, string previousHash, ulong time)
-    {
-        Index = index;
-        Transactions = Array.AsReadOnly(transactions.ToArray());
-        PreviousHash = previousHash;
-        Time = time;
-    }
-
-    public string Calc_hash()
-    {
-        string payload = JsonSerializer.Serialize(new { Index, Time, Transactions, PreviousHash, Nonce });
-        return Aux.Blake(payload);
-    }
-
-    public void Mine(byte zeros)
-    {
-        string target = new('0', zeros);
-        Nonce = 0;
-        while (true)
+        private static String SHA(String data)
         {
-            Hash = Calc_hash();
-            if (Hash.StartsWith(target, StringComparison.Ordinal))
-                return;
+            if (string.IsNullOrEmpty(data))
+                return string.Empty;
 
-            Nonce++;
+            using (var sha = SHA512.Create())
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(data);
+                byte[] hashBytes = sha.ComputeHash(bytes);
+                return BitConverter.ToString(hashBytes).Replace("-", string.Empty); 
+            }
+        }
+
+        public static String Hash(String data) { return Aux.Blake(data); }
+
+        public static event Action<string>? Logged;
+        public static void Log(String log) { Logged?.Invoke(log); }
+    }
+
+    class Network
+    {
+        List<Node> nodes = new List<Node>();
+        List<Data> pool = new List<Data>();   
+        public IReadOnlyList<Node> Nodes => nodes.AsReadOnly();
+        public int PendingCount => pool.Count;
+
+        public void BroadcastChain(Node sender, Blockchain chain)
+        {
+            foreach (var n in nodes.Where(x => x != sender)) n.ReceiveChain(sender, chain);
+        }
+
+        public void Synchronize()
+        {
+            Blockchain? best = null;
+
+            foreach (var n in nodes)
+            {
+                if (!n.IsRunning()) continue;  //В мыслях есть добавить задержку: если узел не отвечает через определеннное время -> он не работает
+                Blockchain c = n.Get_blockchain();
+                if (c.Check() && (best == null || c.Count() > best.Count()))
+                    best = c;
+            }
+
+            if (best == null) return;
+
+            foreach (var n in nodes)
+                n.ReceiveChain(null, best);
+        }
+
+        public void Enter(String name, User user)
+        {
+            Blockchain ch;
+            if (nodes.Count > 0) ch = nodes[0].Get_blockchain();
+            else ch = new Blockchain(0);
+
+            nodes.Add(new Node(name, user, ch, this));
+            Aux.Log("Entered node: " + name);
+        }
+
+        public bool Transaction(String sender, String receiver, uint amount)
+        {
+            foreach (var n in nodes)
+                if (n.GetUser() != null && n.GetUser().GetName() == sender)
+                {
+                    if (!n.GetUser().Withdraw(amount)) return false;
+                    pool.Add(new Data(sender, receiver, amount, ""));
+                    Aux.Log("Action queued: " + sender + " -> " + receiver + " " + amount);
+                    return true;
+                }
+            return false;
+        }
+
+        public void Tick(byte difficulty = 0)
+        {
+            Synchronize();
+            Node? miner = nodes.FirstOrDefault(n => n.miner && n.IsRunning());
+            if (miner == null || pool.Count == 0) return;
+
+            Data tx = pool[0];
+            pool.RemoveAt(0);
+
+            if (miner.AddBlock(tx, difficulty))
+            {
+                foreach (var n in nodes)
+                    if (n.GetUser() != null && n.GetUser().GetName() == tx.GetReceiver())
+                    { n.GetUser().Deposit(tx.GetAmount()); break; }
+
+                miner.Give_salary(13);
+                BroadcastChain(miner, miner.Get_blockchain());
+            }
+            else pool.Insert(0, tx);
+        }
+
+        Node? Find(String name) { return nodes.FirstOrDefault(n => n.name == name); }
+        public void On_node(String name) { Find(name)?.On(); }
+        public void Off_node(String name) { Find(name)?.Off(); }
+
+        public void Set_miner(String name) { for (int i = 0; i < nodes.Count; i++) if (nodes[i].name == name) { nodes[i].miner = true; return; } }
+        public void Unset_miner(String name) { for (int i = 0; i < nodes.Count; i++) if (nodes[i].name == name) { nodes[i].miner = false; return; } }
+
+        public String List()
+        {
+            String output = "";
+            for (int i = 0; i < nodes.Count; i++)
+                output += nodes[i].List();
+            output += "Pool: " + pool.Count + "\n";
+            return output;
         }
     }
 
-    public string Get_hash() => Hash;
-    public string Get_previous_hash() => PreviousHash;
-}
-
-internal class Blockchain
-{
-    private readonly ObservableCollection<Block> chain = new();
-    private readonly string target;
-    private readonly byte zeros;
-    private ulong time;
-
-    public ReadOnlyObservableCollection<Block> Blocks { get; }
-
-    public Blockchain(byte zeros)
+    class Node
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(zeros, (byte)64);
-        this.zeros = zeros;
-        target = new string('0', zeros);
-        Blocks = new ReadOnlyObservableCollection<Block>(chain);
-        AddBlock();
-    }
+        public String name;
+        public String Name => name;
+        bool running;
+        public bool miner { get; set; }
+        User user;
+        Blockchain blockchain;
+        Network net;
 
-    public Block AddBlock()
-    {
-        string previousHash = chain.Count == 0 ? "0" : chain[^1].Get_hash();
-        var input = new Block(chain.Count, Array.Empty<Data>(), previousHash, time);
-        input.Mine(zeros);
-        chain.Add(input);
-        time++;
-        return input;
-    }
-
-    public Block AddTransaction(Data transaction)
-    {
-        if (chain.Count == 1)
-            AddBlock();
-
-        Block last = chain[^1];
-        var updated = new Block(last.Index, last.Transactions.Append(transaction),
-            last.PreviousHash, last.Time);
-        updated.Mine(zeros);
-        chain[^1] = updated;
-        return updated;
-    }
-
-    public bool Check()
-    {
-        string previousHash = "0";
-        for (int i = 0; i < chain.Count; i++)
+        public Node(String name, User user, Blockchain blockchain, Network net)
         {
-            Block block = chain[i];
-            if (block.Index != i || block.Get_previous_hash() != previousHash ||
-                !block.Get_hash().StartsWith(target, StringComparison.Ordinal) ||
-                block.Get_hash() != block.Calc_hash())
-                return false;
+            this.name = name;
+            this.user = user;
+            this.blockchain = blockchain;
+            this.net = net;
 
-            previousHash = block.Get_hash();
+            On();
         }
 
-        return true;
+        public void On()
+        {
+            running = true;
+            Aux.Log("Node " + name + " is ON now");
+            net.Synchronize(); 
+        }
+
+        public void Off()
+        {
+            running = false;
+            Aux.Log("Node " + name + " is OFF now");
+        }
+
+        public bool ReceiveChain(Node? from, Blockchain input)
+        {
+            if (!running) { Aux.Log("[" + name + "] offline and ignoring"); return false; }
+            if (input != null && input.Count() > blockchain.Count() && input.Check())
+            {
+                blockchain = input.Get_clone();
+                Aux.Log("[" + name + "] adopted chain");
+                return true;
+            }
+            return false;
+        }
+
+        public bool AddBlock(Data data, byte? difficulty = null)
+        {
+            if (!running) return false;
+            blockchain.AddBlock(data, difficulty);
+            Aux.Log("[" + name + "] mined block #" + (blockchain.Count() - 1));
+            return true;
+        }
+
+        public bool IsRunning() { return running; }
+        public User GetUser() { return user; }
+
+        public Blockchain Get_blockchain() { return blockchain.Get_clone(); }
+
+        public bool Give_salary(uint amount)
+        {
+            if (miner)
+            {
+                user.Deposit(amount);
+                return true;
+            }
+            else return false;
+        }
+
+        public String List()
+        {
+            String output = "";
+            output += "------" + name + "------" + "\n";
+            output += "Status: " + running + "\n";
+            output += "Miner: " + miner.ToString() + "\n";
+            output += "User >> : " + user.List() + "\n";
+            return output;
+        }
     }
+
+    class User
+    {
+        String name;
+        uint count;
+
+        public User(String name, uint count) { this.name = name; this.count = count; }
+
+        public String GetName() { return name; }
+        public uint Balance => count;
+
+        public bool Withdraw(uint amount)
+        {
+            if (count < amount) return false;
+            count -= amount;
+            return true;
+        }
+
+        public bool Deposit(uint amount) { count += amount; return true; }
+
+        public String List() { return name + " " + count.ToString(); }
+    }
+
+    struct Data
+    {
+        String sender;
+        String receiver;
+        uint amount;
+        String desc;
+
+        public Data(String sender, String receiver, uint amount, String desc)
+        {
+            this.sender = sender;
+            this.receiver = receiver;
+            this.amount = amount;
+            this.desc = desc;
+        }
+
+        public override String ToString() { return sender + receiver + amount.ToString() + desc; } // FIX: был private-метод "toString", Block вызывал object.ToString()
+        public String Description => desc;
+        public String GetSender() { return sender; }
+        public String GetReceiver() { return receiver; }
+        public uint GetAmount() { return amount; }
+    }
+
+    class Block
+    {
+        int index;
+        UInt64 time;
+        Data data;
+        String hash;
+        String previous_hash;
+        int mine_aux;
+
+        public Block(int index, Data data, String previous_hash, UInt64 time)
+        {
+            this.index = index;
+            this.data = data;
+            this.previous_hash = previous_hash;
+            this.time = time;
+
+            hash = "";
+            mine_aux = int.MinValue;
+        }
+
+        public String Calc_hash()
+        {
+            String alldata = index.ToString() + time.ToString() + data.ToString() + previous_hash + mine_aux.ToString();
+            return Aux.Hash(alldata);
+        }
+
+        public void Mine(byte zeros)
+        {
+            String target = new String('0', zeros);
+            do
+            {
+                mine_aux++;
+                hash = Calc_hash();
+            } while (!hash.StartsWith(target));
+        }
+
+        public int Index => index;
+        public String Hash => hash;
+        public String PreviousHash => previous_hash;
+        public int Nonce => mine_aux;
+        public Data Transaction => data;
+        public int TransactionCount => index == 0 ? 0 : 1;
+
+        public String Get_hash() { return hash; }
+        public String Get_previous_hash() { return previous_hash; }
+    }
+
+    class Blockchain
+    {
+        List<Block> chain = new List<Block>();
+        byte zeros;
+        UInt64 time;
+
+        public Blockchain(byte zeros) : this(zeros, true) { }
+        private Blockchain(byte zeros, bool with_genesis)
+        {
+            this.zeros = zeros;
+            time = 0;
+            if (!with_genesis) return;
+
+            chain.Add(new Block(chain.Count, new Data("", "", 0, "Genesis"), "0", time));
+            chain[0].Mine(zeros);
+            time = 1;
+        }
+
+        public void AddBlock(Data data, byte? difficulty = null)
+        {
+            Block input = new Block(chain.Count, data, chain[chain.Count - 1].Get_hash(), time);
+            input.Mine(difficulty ?? zeros);
+            chain.Add(input);
+            time++;
+        }
+
+        public bool Check()
+        {
+            if (chain.Count > 1)
+                for (int i = 1; i < chain.Count; i++)
+                {
+                    if (chain[i].Get_hash() != chain[i].Calc_hash()) return false;
+                    if (chain[i].Get_previous_hash() != chain[i - 1].Get_hash()) return false;
+                }
+            return true;
+        }
+
+        public Blockchain Get_clone()
+        {
+            Blockchain output = new Blockchain(zeros, false);
+            output.time = time;
+            output.chain = new List<Block>(chain);
+            return output;
+        }
+
+        public IReadOnlyList<Block> Blocks => chain.AsReadOnly();
+        public int Count() { return chain.Count; }
+    }
+
 }

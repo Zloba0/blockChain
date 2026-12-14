@@ -1,54 +1,107 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
-using Blockchain;
+using System.Windows.Threading;
+using BCC;
 
 namespace lab7;
 
 public partial class MainWindow : Window
 {
-    private readonly Blockchain.Blockchain blockchain = new(2);
+    private readonly Network network = new();
     private readonly ObservableCollection<string> logs = new();
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public MainWindow()
     {
         InitializeComponent();
-        ChainGrid.ItemsSource = blockchain.Blocks;
         LogList.ItemsSource = logs;
-        SelectBlock(blockchain.Blocks[0]);
-        Log("Создан блок Genesis.");
+        Aux.Logged += Log;
+        network.Enter("Fx1Node", new User("Fx1", 42));
+        network.Enter("Fx2Node", new User("Fx2", 42));
+        network.Enter("Fx3Node", new User("Fx3", 24));
+        network.Enter("Fx4Node", new User("Fx4", 42));
+        network.Set_miner("Fx2Node");
+        NodePicker.ItemsSource = network.Nodes;
+        NodePicker.SelectedIndex = 0;
+        SenderInput.ItemsSource = ReceiverInput.ItemsSource =
+            network.Nodes.Select(node => node.GetUser().GetName()).ToArray();
+
+        timer.Tick += (_, _) =>
+        {
+            network.Tick((byte)MiningDifficulty.SelectedIndex);
+            RefreshView();
+        };
+        timer.Start();
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            Aux.Logged -= Log;
+        };
     }
 
-    private void AddBlock_Click(object sender, RoutedEventArgs e)
+    private void RefreshView()
     {
-        Block block = blockchain.AddBlock();
-        SelectBlock(block);
-        Log($"Создан блок №{block.Index}.");
+        if (NodePicker.SelectedItem is not Node node)
+            return;
+
+        var chain = node.Get_blockchain();
+        var current = ChainGrid.ItemsSource as IReadOnlyList<Block>;
+        if (current == null || current.Count != chain.Count() ||
+            current[^1].Hash != chain.Blocks[^1].Hash)
+        {
+            bool followTip = ChainGrid.SelectedIndex < 0 || ChainGrid.SelectedIndex == ChainGrid.Items.Count - 1;
+            int index = ChainGrid.SelectedIndex;
+            ChainGrid.ItemsSource = chain.Blocks;
+            ChainGrid.SelectedIndex = followTip ? chain.Count() - 1 : Math.Min(index, chain.Count() - 1);
+            ChainGrid.ScrollIntoView(ChainGrid.SelectedItem);
+        }
+
+        BlocksPanel.Header = $"Блокчейн · {node.Name}";
+        NodeStatus.Text = $"{(node.IsRunning() ? "Включён" : "Выключен")} · " +
+            $"{(node.miner ? "Майнер" : "Без майнинга")} · {node.GetUser().GetName()} · Баланс {node.GetUser().Balance} · В очереди {network.PendingCount}";
+        ToggleNode.Content = node.IsRunning() ? "Выключить" : "Включить";
+        ToggleMiner.Content = node.miner ? "Снять роль майнера" : "Назначить майнером";
+    }
+
+    private void NodePicker_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshView();
+
+    private void ToggleNode_Click(object sender, RoutedEventArgs e)
+    {
+        if (NodePicker.SelectedItem is not Node node)
+            return;
+        if (node.IsRunning())
+            network.Off_node(node.name);
+        else
+            network.On_node(node.name);
+        RefreshView();
+    }
+
+    private void ToggleMiner_Click(object sender, RoutedEventArgs e)
+    {
+        if (NodePicker.SelectedItem is not Node node)
+            return;
+        if (node.miner)
+            network.Unset_miner(node.name);
+        else
+            network.Set_miner(node.name);
+        RefreshView();
     }
 
     private void AddTransaction_Click(object sender, RoutedEventArgs e)
     {
-        string from = SenderInput.Text.Trim();
-        string to = ReceiverInput.Text.Trim();
-        if (from.Length == 0 || to.Length == 0 || !uint.TryParse(AmountInput.Text, out uint amount) || amount == 0)
+        if (SenderInput.SelectedItem is not string from || ReceiverInput.SelectedItem is not string to ||
+            !uint.TryParse(AmountInput.Text, out uint amount) || amount == 0)
         {
-            Log("Укажите отправителя, получателя и целую положительную сумму.");
+            Log("Выберите отправителя, получателя и укажите целую положительную сумму.");
             return;
         }
 
-        Block block = blockchain.AddTransaction(new Data(from, to, amount, DescriptionInput.Text.Trim()));
-        SelectBlock(block);
-        Log($"Блок №{block.Index}: добавлена транзакция, хэш пересчитан. Проверка цепочки · {(blockchain.Check() ? "пройдена" : "ошибка")}.");
-        SenderInput.Clear();
-        ReceiverInput.Clear();
-        AmountInput.Clear();
-        DescriptionInput.Clear();
-    }
-
-    private void SelectBlock(Block block)
-    {
-        ChainGrid.SelectedItem = block;
-        ChainGrid.ScrollIntoView(block);
+        if (network.Transaction(from, to, amount))
+            AmountInput.Clear();
+        else
+            Log("Транзакция отклонена. Проверьте баланс отправителя.");
+        RefreshView();
     }
 
     private void ChainGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -57,17 +110,21 @@ public partial class MainWindow : Window
         if (ChainGrid.SelectedItem is not Block block)
             return;
 
-        string title = block.Index == 0 ? "Genesis" : $"Блок №{block.Index}";
-        var root = new TreeViewItem { Header = $"{title} · транзакций: {block.Transactions.Count}", IsExpanded = true };
-        foreach (Data transaction in block.Transactions)
+        var root = new TreeViewItem
         {
-            var item = new TreeViewItem { Header = $"{transaction.Sender} → {transaction.Receiver} · {transaction.Amount}" };
-            item.Items.Add(new TreeViewItem { Header = $"Отправитель: {transaction.Sender}" });
-            item.Items.Add(new TreeViewItem { Header = $"Получатель: {transaction.Receiver}" });
-            item.Items.Add(new TreeViewItem { Header = $"Сумма: {transaction.Amount}" });
-            if (transaction.Description.Length > 0)
-                item.Items.Add(new TreeViewItem { Header = $"Описание: {transaction.Description}" });
-
+            Header = block.Index == 0 ? "Genesis" : $"Блок №{block.Index}",
+            IsExpanded = true
+        };
+        if (block.TransactionCount > 0)
+        {
+            Data transaction = block.Transaction;
+            var item = new TreeViewItem
+            {
+                Header = $"{transaction.GetSender()} → {transaction.GetReceiver()} · {transaction.GetAmount()}"
+            };
+            item.Items.Add(new TreeViewItem { Header = $"Отправитель: {transaction.GetSender()}" });
+            item.Items.Add(new TreeViewItem { Header = $"Получатель: {transaction.GetReceiver()}" });
+            item.Items.Add(new TreeViewItem { Header = $"Сумма: {transaction.GetAmount()}" });
             root.Items.Add(item);
         }
 

@@ -54,12 +54,47 @@
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <TextBlock Grid.ColumnSpan="2" Text="Блокчейн" FontSize="28"
-                   FontWeight="SemiBold" Margin="0,0,0,12"/>
+        <StackPanel Grid.ColumnSpan="2" Margin="0,0,0,12">
+            <TextBlock Text="Блокчейн" FontSize="28" FontWeight="SemiBold"/>
+            <Label Content="Узлы" Target="{Binding ElementName=NodePicker}" Padding="0,6,0,3"/>
+            <ListBox x:Name="NodePicker" DisplayMemberPath="Name" Padding="4"
+                     SelectionChanged="NodePicker_SelectionChanged" AutomationProperties.Name="Узлы"
+                     Background="White" BorderBrush="#CBD5E1">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel/>
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="10,4"/>
+                        <Setter Property="Margin" Value="0,0,4,0"/>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.Resources>
+                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#EDF7FD"/>
+                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#17253A"/>
+                </ListBox.Resources>
+            </ListBox>
+            <WrapPanel Margin="0,8,0,0">
+                <Button x:Name="ToggleNode" Margin="8,0,0,0" Click="ToggleNode_Click"/>
+                <Button x:Name="ToggleMiner" Margin="8,0,0,0" Click="ToggleMiner_Click"/>
+                <Label Content="Сложность" Margin="8,0,0,0" Target="{Binding ElementName=MiningDifficulty}"/>
+                <ComboBox x:Name="MiningDifficulty" Width="48" SelectedIndex="0"
+                          AutomationProperties.Name="Сложность майнинга"
+                          ToolTip="Количество начальных нулей в хэше нового блока">
+                    <ComboBoxItem Content="0"/>
+                    <ComboBoxItem Content="1"/>
+                    <ComboBoxItem Content="2"/>
+                    <ComboBoxItem Content="3"/>
+                    <ComboBoxItem Content="4"/>
+                </ComboBox>
+                <TextBlock x:Name="NodeStatus" VerticalAlignment="Center" Margin="12,0,0,0"/>
+            </WrapPanel>
+        </StackPanel>
 
-        <GroupBox Grid.Row="1" Header="Блоки" Margin="0,0,12,12">
+        <GroupBox x:Name="BlocksPanel" Grid.Row="1" Header="Блоки" Margin="0,0,12,12">
             <DockPanel>
-                <Button DockPanel.Dock="Bottom" Content="Создать блок" HorizontalAlignment="Left" Click="AddBlock_Click"/>
                 <DataGrid x:Name="ChainGrid" SelectionChanged="ChainGrid_SelectionChanged" AutoGenerateColumns="False" IsReadOnly="True"
                           SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                           CanUserAddRows="False" CanUserSortColumns="False" CanUserResizeColumns="False"
@@ -79,7 +114,7 @@
                     </DataGrid.CellStyle>
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="№" Binding="{Binding Index}" Width="36"/>
-                        <DataGridTextColumn Header="Транзакции" Binding="{Binding Transactions.Count}" Width="86"/>
+                        <DataGridTextColumn Header="Транзакции" Binding="{Binding TransactionCount}" Width="86"/>
                         <DataGridTemplateColumn Header="Хэш BLAKE3" Width="*">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
@@ -94,7 +129,7 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Nonce" Binding="{Binding Nonce}" Width="76"/>
+                        <DataGridTextColumn Header="Nonce" Binding="{Binding Nonce}" Width="105"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </DockPanel>
@@ -103,32 +138,28 @@
         <GroupBox Grid.Row="1" Grid.Column="1" Header="Транзакции выбранного блока" Margin="0,0,0,12">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                    <UniformGrid Columns="4">
+                    <UniformGrid Columns="3">
                         <StackPanel Margin="0,0,8,0">
                             <Label Content="Отправитель" Target="{Binding ElementName=SenderInput}"/>
-                            <TextBox x:Name="SenderInput" MaxLength="120"/>
+                            <ComboBox x:Name="SenderInput"/>
                         </StackPanel>
                         <StackPanel Margin="0,0,8,0">
                             <Label Content="Получатель" Target="{Binding ElementName=ReceiverInput}"/>
-                            <TextBox x:Name="ReceiverInput" MaxLength="120"/>
+                            <ComboBox x:Name="ReceiverInput"/>
                         </StackPanel>
                         <StackPanel Margin="0,0,8,0">
                             <Label Content="Сумма" Target="{Binding ElementName=AmountInput}"/>
                             <TextBox x:Name="AmountInput" MaxLength="10"/>
                         </StackPanel>
-                        <StackPanel>
-                            <Label Content="Описание" Target="{Binding ElementName=DescriptionInput}"/>
-                            <TextBox x:Name="DescriptionInput" MaxLength="300"/>
-                        </StackPanel>
                     </UniformGrid>
-                    <Button Content="Добавить транзакцию в последний блок" HorizontalAlignment="Right"
+                    <Button Content="Отправить транзакцию" HorizontalAlignment="Right"
                             Click="AddTransaction_Click"/>
                 </StackPanel>
                 <TreeView x:Name="TransactionTree" Padding="6" BorderBrush="#D9E2EF"/>
             </DockPanel>
         </GroupBox>
 
-        <GroupBox Grid.Row="2" Grid.ColumnSpan="2" Header="Журнал событий">
+        <GroupBox Grid.Row="2" Grid.ColumnSpan="2" Header="Журнал событий сети">
             <ListBox x:Name="LogList" FontFamily="Consolas" AutomationProperties.Name="Журнал событий"/>
         </GroupBox>
     </Grid>
