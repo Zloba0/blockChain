@@ -322,14 +322,22 @@ namespace BCC
             time++;
         }
 
+        public bool CheckBlock(int index)
+        {
+            if (index < 0 || index >= chain.Count)
+                return false;
+
+            Block block = chain[index];
+            string previousHash = index == 0 ? "0" : chain[index - 1].Get_hash();
+            return block.Index == index && block.Get_hash() == block.Calc_hash() &&
+                block.Get_previous_hash() == previousHash;
+        }
+
         public bool Check()
         {
-            if (chain.Count > 1)
-                for (int i = 1; i < chain.Count; i++)
-                {
-                    if (chain[i].Get_hash() != chain[i].Calc_hash()) return false;
-                    if (chain[i].Get_previous_hash() != chain[i - 1].Get_hash()) return false;
-                }
+            for (int i = 0; i < chain.Count; i++)
+                if (!CheckBlock(i)) return false;
+
             return true;
         }
 

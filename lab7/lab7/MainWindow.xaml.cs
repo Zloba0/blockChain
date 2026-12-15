@@ -138,6 +138,15 @@ public partial class MainWindow : Window
         RefreshView();
     }
 
+    private void CheckBlock_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: Block block } || NodePicker.SelectedItem is not Node node)
+            return;
+
+        bool valid = node.Get_blockchain().CheckBlock(block.Index);
+        Log($"{node.Name} · блок №{block.Index}: {(valid ? "валиден" : "невалиден")}.");
+    }
+
     private void ChainGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         TransactionTree.Items.Clear();

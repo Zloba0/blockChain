@@ -16,26 +16,6 @@
         <Style TargetType="TextBox">
             <Setter Property="Padding" Value="5,3"/>
         </Style>
-        <DataTemplate x:Key="HashCell">
-            <Grid>
-                <ToggleButton x:Name="HashToggle" HorizontalAlignment="Left"
-                              Background="Transparent" BorderThickness="0" Padding="6,3"
-                              Foreground="#1859AA" Cursor="Hand" ToolTip="Показать полный хэш"
-                              AutomationProperties.Name="Показать полный хэш">
-                    <TextBlock Text="{Binding}" FontFamily="Consolas" Width="72"
-                               TextTrimming="CharacterEllipsis"/>
-                </ToggleButton>
-                <Popup PlacementTarget="{Binding ElementName=HashToggle}" Placement="Bottom"
-                       IsOpen="{Binding IsChecked, ElementName=HashToggle, Mode=TwoWay}"
-                       StaysOpen="False" AllowsTransparency="True">
-                    <Border Background="White" BorderBrush="#CBD5E1" BorderThickness="1"
-                            CornerRadius="6" Padding="10">
-                        <TextBox Text="{Binding Mode=OneWay}" IsReadOnly="True" BorderThickness="0"
-                                 FontFamily="Consolas" AutomationProperties.Name="Полный хэш"/>
-                    </Border>
-                </Popup>
-            </Grid>
-        </DataTemplate>
         <Style TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="#EAF0F8"/>
             <Setter Property="Foreground" Value="#344963"/>
@@ -124,23 +104,16 @@
                         </Style>
                     </DataGrid.CellStyle>
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="№" Binding="{Binding Index}" Width="36"/>
-                        <DataGridTextColumn Header="Транзакции" Binding="{Binding TransactionCount}" Width="86"/>
-                        <DataGridTemplateColumn Header="Хэш BLAKE3" Width="*">
+                        <DataGridTextColumn Header="№" Binding="{Binding Index}" Width="60"/>
+                        <DataGridTextColumn Header="Nonce" Binding="{Binding Nonce}" Width="*"/>
+                        <DataGridTemplateColumn Header="Валидность" Width="140">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <ContentControl Content="{Binding Hash}" ContentTemplate="{StaticResource HashCell}"/>
+                                    <Button Content="Проверить" Click="CheckBlock_Click"
+                                            Margin="4,2" Padding="8,2" HorizontalAlignment="Left"/>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTemplateColumn Header="Пред. хэш" Width="*">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <ContentControl Content="{Binding PreviousHash}" ContentTemplate="{StaticResource HashCell}"/>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Nonce" Binding="{Binding Nonce}" Width="105"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </DockPanel>
