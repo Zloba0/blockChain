@@ -44,6 +44,7 @@ public partial class MainWindow : Window
         {
             timer.Stop();
             Aux.Logged -= Log;
+            network.Dispose();
         };
     }
 
@@ -65,7 +66,8 @@ public partial class MainWindow : Window
         }
 
         BlocksPanel.Header = $"Блокчейн · {node.Name}";
-        NodeStatus.Text = $"{(node.IsRunning() ? "Включён" : "Выключен")} · " +
+        string connection = network.IsAlive(node) ? "На связи" : "Тайм-аут";
+        NodeStatus.Text = $"{(node.IsRunning() ? "Включён" : "Выключен")} · {connection} · " +
             $"{(node.miner ? "Майнер" : "Без майнинга")} · {node.GetUser().GetName()} · Баланс {node.GetUser().Balance} · В очереди {network.PendingCount}";
         ToggleNode.Content = node.IsRunning() ? "Выключить" : "Включить";
         ToggleMiner.Content = node.miner ? "Снять роль майнера" : "Назначить майнером";
@@ -176,6 +178,12 @@ public partial class MainWindow : Window
 
     private void Log(string message)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => Log(message));
+            return;
+        }
+
         string entry = $"{DateTime.Now:HH:mm:ss}   {message}";
         logs.Add(entry);
         LogList.ScrollIntoView(entry);

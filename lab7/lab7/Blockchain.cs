@@ -35,16 +35,58 @@ namespace BCC
         public static void Log(String log) { Logged?.Invoke(log); }
     }
 
-    class Network
+    class Network : IDisposable
     {
         List<Node> nodes = new List<Node>();
         List<Data> pool = new List<Data>();   
         public IReadOnlyList<Node> Nodes => nodes.AsReadOnly();
         public int PendingCount => pool.Count;
 
+        private readonly CancellationTokenSource lifetime = new();
+        public CancellationToken Lifetime { get; }
+
+        public Network() { Lifetime = lifetime.Token; }
+
+        public void Dispose()
+        {
+            lifetime.Cancel();
+            lifetime.Dispose();
+        }
+
+        public int latency_ms = 100;      // базовая задержка доставки пакета
+        public double loss_rate = 0.05;   // вероятность потери пакета (0..1)
+        public int hb_interval_ms = 400;  // период пульса узла
+        public int timeout_ms = 1500;     // молчание дольше этого — узел «умер»
+
+        public async void Deliver(Action on_delivered)
+        {
+            if (Lifetime.IsCancellationRequested || Random.Shared.NextDouble() < loss_rate)
+                return;
+
+            try
+            {
+                await Task.Delay(Random.Shared.Next(latency_ms) + latency_ms / 2, Lifetime)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!Lifetime.IsCancellationRequested)
+                on_delivered();
+        }
+
+        // узел проявил активность — обновляем время, когда его последний раз видели
+        public void Touch(Node n) { n.Touch(); }
+
+        // живость вычисляется, а не хранится
+        public bool IsAlive(Node n) { return n.LastSeenAgeMs() <= timeout_ms; }
+
+
         public void BroadcastChain(Node sender, Blockchain chain)
         {
-            foreach (var n in nodes.Where(x => x != sender)) n.ReceiveChain(sender, chain);
+            foreach (var n in nodes.Where(x => x != sender)) Deliver(() => n.ReceiveChain(sender, chain));
         }
 
         public void Synchronize()
@@ -53,7 +95,13 @@ namespace BCC
 
             foreach (var n in nodes)
             {
-                if (!n.IsRunning()) continue;  //В мыслях есть добавить задержку: если узел не отвечает через определеннное время -> он не работает
+                bool alive = IsAlive(n);
+
+                // детекция переходов жив <-> мёртв (раньше узел «умирал» мгновенно по флагу)
+                if (alive && !n.ReportedAlive()) { Aux.Log("[net] node " + n.name + " is BACK"); n.MarkAlive(); }
+                if (!alive && n.ReportedAlive()) { Aux.Log("[net] node " + n.name + " LOST (timeout)"); n.MarkDead(); }
+
+                if (!alive) continue; // «умерший» в консенсусе не участвует
                 Blockchain c = n.Get_blockchain();
                 if (c.Check() && (best == null || c.Count() > best.Count()))
                     best = c;
@@ -62,7 +110,8 @@ namespace BCC
             if (best == null) return;
 
             foreach (var n in nodes)
-                n.ReceiveChain(null, best);
+                if (n.IsRunning() && IsAlive(n) && n.ChainLength() < best.Count())
+                    Deliver(() => n.ReceiveChain(null, best));
         }
 
         public void Enter(String name, User user)
@@ -91,8 +140,15 @@ namespace BCC
         public void Tick(byte difficulty = 0)
         {
             Synchronize();
-            Node? miner = nodes.FirstOrDefault(n => n.miner && n.IsRunning());
-            if (miner == null || pool.Count == 0) return;
+            //Node? miner = nodes.FirstOrDefault(n => n.miner && n.IsRunning());
+            //if (miner == null || pool.Count == 0) return;
+            Node? miner = null;  //теперь ищется живой майнер
+            foreach (var n in nodes)
+                if (n.miner && n.IsRunning() && IsAlive(n) && (miner == null || n.ChainLength() > miner.ChainLength()))
+                    miner = n;
+
+            if (miner == null || pool.Count == 0) return; // живых майнеров нет — пул копится
+
 
             Data tx = pool[0];
             pool.RemoveAt(0);
@@ -103,7 +159,7 @@ namespace BCC
                     if (n.GetUser() != null && n.GetUser().GetName() == tx.GetReceiver())
                     { n.GetUser().Deposit(tx.GetAmount()); break; }
 
-                miner.Give_salary(13);
+                miner.Give_salary(13u * difficulty);
                 BroadcastChain(miner, miner.Get_blockchain());
             }
             else pool.Insert(0, tx);
@@ -130,11 +186,18 @@ namespace BCC
     {
         public String name;
         public String Name => name;
-        bool running;
+        volatile bool running;
         public bool miner { get; set; }
         User user;
         Blockchain blockchain;
         Network net;
+
+
+        DateTime last_seen;
+        bool reported_alive;
+        object chain_lock = new object();
+
+
 
         public Node(String name, User user, Blockchain blockchain, Network net)
         {
@@ -143,7 +206,30 @@ namespace BCC
             this.blockchain = blockchain;
             this.net = net;
 
-            On();
+            last_seen = DateTime.UtcNow; // иначе новый узел мгновенно «умирает» до первого пульса
+            reported_alive = true;
+            running = true;
+
+            _ = Heartbeat(); // запускаем пульс
+            Aux.Log("Node " + name + " is ON now");
+
+            //On();
+        }
+
+        //  пульс — пока узел работает, он регулярно подаёт голос через канал
+        async Task Heartbeat()
+        {
+            try
+            {
+                while (!net.Lifetime.IsCancellationRequested)
+                {
+                    if (running) net.Deliver(() => net.Touch(this));
+                    await Task.Delay(net.hb_interval_ms, net.Lifetime).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (net.Lifetime.IsCancellationRequested)
+            {
+            }
         }
 
         public void On()
@@ -159,30 +245,48 @@ namespace BCC
             Aux.Log("Node " + name + " is OFF now");
         }
 
+        public void Touch() { lock (chain_lock) if (running) last_seen = DateTime.UtcNow; }
+        public long LastSeenAgeMs() { lock (chain_lock) return (long)(DateTime.UtcNow - last_seen).TotalMilliseconds; }
+        public bool ReportedAlive() { return reported_alive; }
+        public void MarkAlive() { reported_alive = true; }
+        public void MarkDead() { reported_alive = false; }
+        public int ChainLength() { lock (chain_lock) return blockchain.Count(); }
+
         public bool ReceiveChain(Node? from, Blockchain input)
         {
             if (!running) { Aux.Log("[" + name + "] offline and ignoring"); return false; }
-            if (input != null && input.Count() > blockchain.Count() && input.Check())
+            Touch(); // NEW: входящий пакет — тоже признак жизни
+
+            lock (chain_lock)
             {
+                if (!running || input.Count() <= blockchain.Count() || !input.Check())
+                    return false;
+
                 blockchain = input.Get_clone();
-                Aux.Log("[" + name + "] adopted chain");
-                return true;
             }
-            return false;
+
+            Aux.Log("[" + name + "] adopted chain");
+            return true;
         }
 
         public bool AddBlock(Data data, byte? difficulty = null)
         {
-            if (!running) return false;
-            blockchain.AddBlock(data, difficulty);
-            Aux.Log("[" + name + "] mined block #" + (blockchain.Count() - 1));
+            int index;
+            lock (chain_lock)
+            {
+                if (!running) return false;
+                blockchain.AddBlock(data, difficulty);
+                index = blockchain.Count() - 1;
+            }
+
+            Aux.Log("[" + name + "] mined block #" + index);
             return true;
         }
 
         public bool IsRunning() { return running; }
         public User GetUser() { return user; }
 
-        public Blockchain Get_blockchain() { return blockchain.Get_clone(); }
+        public Blockchain Get_blockchain() { lock (chain_lock) return blockchain.Get_clone(); }
 
         public bool Give_salary(uint amount)
         {
